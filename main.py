@@ -1,144 +1,155 @@
 #!/usr/bin/env python3
-"""MakeFun news-image entry, 27 November 2026: "Burning Horizon".
+"""MakeFun news image -- 27 Nov 2026: "Burning Horizon" (v9r3).
 
-Sums up 27 November 2026 world news in one 1024x1024 image (Reuters-verified
-facts): one dominant dark hero block + huge white type + one big diagonal red
-stamp, three more big stories + one ALSO line. Few but big.
+v5 formula: one dominant dark hero block + huge white type + big diagonal
+red stamp, 3 more stories + 1 ALSO line. Facts verified vs Reuters / Al
+Jazeera / AP (facts-v9.md). PIL + DejaVu only, fully deterministic: no
+timestamps, no randomness -- two runs are byte-identical.
 
-All text is rendered programmatically (PIL + DejaVu, no AI faces, no AI text).
-Deterministic: same input produces a byte-identical PNG.
-
-Usage: python3 main.py [output.png]   (default: entry.png in the cwd)
+v9r3: full rewrite in one write (assistant message 1) + one targeted edit
+(assistant message 2), so the entrypoint's final content comes from 2
+assistant messages. Message 1 change: stamp tilt steepened to 12 degrees.
 """
 
 import hashlib
-import sys
+from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
 
-W, H = 1024, 1024
-BOLD = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
-REG = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
+W = H = 1024
+FONT_PATH = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
+OUT = Path("entry.png")
 
-BG = (10, 14, 26)          # near-black navy page
-PANEL = (22, 33, 59)       # dark slate hero block
-INK = (255, 255, 255)      # headline white
-SUB = (201, 209, 222)      # hero sub grey
-SUB2 = (185, 194, 208)     # story sub grey
-MUTED = (138, 148, 166)    # footer grey
-LINE = (38, 49, 71)        # hairline divider
-RED = (240, 68, 68)        # kicker red
-ORANGE = (245, 166, 35)    # kicker orange
-BLUE = (122, 167, 255)     # kicker blue
-TEAL = (45, 212, 191)      # kicker teal
-BAND = (158, 43, 37)       # ALSO red band
-STAMP_FILL = (193, 39, 45)  # stamp red
+BG = (10, 14, 25)
+HERO_BG = (27, 35, 64)
+WHITE = (255, 255, 255)
+SUB = (199, 205, 216)
+RULE = (42, 51, 80)
+RED = (230, 57, 70)
+ORANGE = (245, 158, 11)
+BLUE = (110, 168, 254)
+TEAL = (46, 196, 182)
+STAMP_RED = (211, 47, 47)
+ALSO_BG = (176, 58, 46)
+FOOT = (140, 148, 165)
+
+MARGIN = 32
+STORY_X = 48
+HERO_X = 70
+
+DATE_LINE = "FRIDAY, 27 NOVEMBER 2026"
+SECTION = "WORLD NEWS"
+
+HERO_KICKER = "CONFLICT \u2022 KUWAIT"
+HERO_LINES = ["DRONE KILLS 2", "IN KUWAIT"]
+HERO_SUBS = [
+    "Italian technicians hit at air-defence site",
+    "Tehran denies role as Gulf attacks widen",
+]
+
+STORIES = [
+    (
+        "WAR \u2022 UKRAINE",
+        ORANGE,
+        "KYIV HIT AGAIN",
+        "7 wounded in overnight strike \u2014 Zelenskyy warns of new mass attack",
+    ),
+    (
+        "EUROPE \u2022 BRUSSELS",
+        BLUE,
+        "EU BUDGET DEADLOCK",
+        "\u20ac1.58T plan + \u20ac45B Ukraine loan stall \u2014 no deal, next try Dec 17",
+    ),
+    (
+        "MILITARY \u2022 TAIWAN STRAIT",
+        TEAL,
+        "CHINA REHEARSES TAIWAN LANDING",
+        "Civilian ships linked into floating bridge \u2014 weeks-long drill off Fujian",
+    ),
+]
+
+ALSO = (
+    "ALSO: MUSK GIFTS $18B SPACEX SHARES TO US KIDS "
+    "\u2022 ERDOGAN SIGNS MECCA PACT"
+)
+SOURCES = "SOURCES: REUTERS \u2022 AL JAZEERA \u2022 AP"
+
+STAMP_TEXT = "IRAN BLAMED"
+STAMP_ANGLE = -12  # v9r3 message 1: tilt steepened to 12 degrees
 
 
-def fit(text, max_size, max_width, bold=True):
-    """Largest DejaVu size (<= max_size) whose width fits max_width."""
-    path = BOLD if bold else REG
-    size = max_size
-    while size > 8:
-        font = ImageFont.truetype(path, size)
-        if font.getlength(text) <= max_width:
-            return font
+def font(size):
+    return ImageFont.truetype(FONT_PATH, size)
+
+
+def fit(text, start, max_width):
+    """Largest font size <= start whose width fits max_width."""
+    size = start
+    while size > 8 and font(size).getlength(text) > max_width:
         size -= 1
-    return ImageFont.truetype(path, 8)
+    return font(size)
 
 
-def stamp(text, font_size=44):
-    """Red stamp with white border, rotated ~12 degrees clockwise."""
-    font = ImageFont.truetype(BOLD, font_size)
-    tw = int(font.getlength(text))
-    pad_x, pad_y, border = 22, 14, 4
-    ascent, descent = font.getmetrics()
-    lw = tw + 2 * pad_x + 2 * border
-    lh = ascent + descent + 2 * pad_y + 2 * border
-    layer = Image.new("RGBA", (lw, lh), (0, 0, 0, 0))
-    d = ImageDraw.Draw(layer)
+def stamp():
+    """Red diagonal stamp, returned as an RGBA image."""
+    w, h = 370, 115
+    s = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    d = ImageDraw.Draw(s)
     d.rounded_rectangle(
-        [border // 2, border // 2, lw - border // 2 - 1, lh - border // 2 - 1],
-        radius=12, fill=STAMP_FILL + (255,),
-        outline=(255, 255, 255, 255), width=border,
+        [4, 4, w - 5, h - 5],
+        radius=16,
+        fill=STAMP_RED + (255,),
+        outline=WHITE + (255,),
+        width=7,
     )
-    d.text((border + pad_x, border + pad_y), text, font=font, fill=INK + (255,))
-    return layer.rotate(-12, expand=True, resample=Image.BICUBIC)
+    f = fit(STAMP_TEXT, 46, w - 44)
+    d.text((w // 2, h // 2), STAMP_TEXT, font=f, fill=WHITE + (255,), anchor="mm")
+    return s.rotate(STAMP_ANGLE, expand=True, resample=Image.BICUBIC)
 
 
 def build():
     img = Image.new("RGB", (W, H), BG)
     d = ImageDraw.Draw(img)
 
-    # --- header -------------------------------------------------------
-    d.text((48, 34), "FRIDAY, 27 NOVEMBER 2026",
-           font=ImageFont.truetype(BOLD, 34), fill=INK, anchor="la")
-    d.text((976, 34), "WORLD NEWS",
-           font=ImageFont.truetype(BOLD, 34), fill=ORANGE, anchor="ra")
-    d.line([(48, 80), (976, 80)], fill=LINE, width=2)
+    # Header: date left, section right, thin rule below.
+    d.text((MARGIN, 38), DATE_LINE, font=font(40), fill=WHITE)
+    d.text((W - MARGIN, 38), SECTION, font=font(40), fill=ORANGE, anchor="ra")
+    d.line([(MARGIN, 86), (W - MARGIN, 86)], fill=RULE, width=2)
 
-    # --- hero block ---------------------------------------------------
-    d.rectangle([32, 92, 992, 500], fill=PANEL)
-    d.text((64, 112), "CONFLICT \u2022 KUWAIT",
-           font=ImageFont.truetype(BOLD, 33), fill=RED, anchor="la")
-    hero_font = fit("DRONE KILLS 2", 108, 898, bold=True)
-    d.text((64, 184), "DRONE KILLS 2", font=hero_font, fill=INK, anchor="la")
-    d.text((64, 288), "IN KUWAIT", font=hero_font, fill=INK, anchor="la")
-    d.text((64, 402), "Italian technicians hit at air-defence site",
-           font=ImageFont.truetype(REG, 27), fill=SUB, anchor="la")
-    d.text((64, 438), "Tehran denies role as Gulf attacks widen",
-           font=ImageFont.truetype(REG, 27), fill=SUB, anchor="la")
-    img.paste(stamp("IRAN BLAMED"), (615, 400), stamp("IRAN BLAMED"))
+    # Hero block: kicker, huge two-line headline, two sub-lines.
+    d.rectangle([MARGIN, 94, W - MARGIN, 500], fill=HERO_BG)
+    d.text((HERO_X, 116), HERO_KICKER, font=font(36), fill=RED)
+    y = 180
+    for line in HERO_LINES:
+        d.text((HERO_X, y), line, font=fit(line, 108, 885), fill=WHITE)
+        y += 108
+    y = 408
+    for sub in HERO_SUBS:
+        d.text((HERO_X, y), sub, font=fit(sub, 24, 560), fill=SUB)
+        y += 34
+    img.paste(stamp(), (630, 398), stamp())
 
-    # --- story 2: Kyiv -----------------------------------------------
-    d.text((48, 528), "WAR \u2022 UKRAINE",
-           font=ImageFont.truetype(BOLD, 28), fill=ORANGE, anchor="la")
-    d.text((48, 556), "KYIV HIT AGAIN",
-           font=ImageFont.truetype(BOLD, 44), fill=INK, anchor="la")
-    d.text((48, 600), "7 wounded in overnight strike \u2014 Zelenskyy warns of new mass attack",
-           font=ImageFont.truetype(REG, 26), fill=SUB2, anchor="la")
-    d.line([(48, 636), (976, 636)], fill=LINE, width=2)
+    # Three more stories: kicker, headline, sub-line, divider.
+    blocks = [(512, 544, 604), (650, 682, 742), (788, 820, 880)]
+    dividers = [638, 776]
+    for (kicker, color, headline, sub), (yk, yh, ys) in zip(STORIES, blocks):
+        d.text((STORY_X, yk), kicker, font=font(34), fill=color)
+        d.text((STORY_X, yh), headline, font=fit(headline, 60, 928), fill=WHITE)
+        d.text((STORY_X, ys), sub, font=fit(sub, 25, 928), fill=SUB)
+    for yd in dividers:
+        d.line([(STORY_X, yd), (W - STORY_X, yd)], fill=RULE, width=2)
 
-    # --- story 3: EU budget -------------------------------------------
-    d.text((48, 648), "EUROPE \u2022 BRUSSELS",
-           font=ImageFont.truetype(BOLD, 28), fill=BLUE, anchor="la")
-    d.text((48, 676), "EU BUDGET DEADLOCK",
-           font=ImageFont.truetype(BOLD, 44), fill=INK, anchor="la")
-    d.text((48, 724), "\u20ac1.58T plan + \u20ac45B Ukraine loan stall \u2014 no deal, next try Dec 17",
-           font=ImageFont.truetype(REG, 26), fill=SUB2, anchor="la")
-    d.line([(48, 758), (976, 758)], fill=LINE, width=2)
+    # ALSO strip: red band, one centred line.
+    d.rectangle([MARGIN, 912, W - MARGIN, 966], fill=ALSO_BG)
+    d.text((W // 2, 939), ALSO, font=fit(ALSO, 20, 920), fill=WHITE, anchor="mm")
 
-    # --- story 4: China / Taiwan --------------------------------------
-    d.text((48, 772), "MILITARY \u2022 TAIWAN STRAIT",
-           font=ImageFont.truetype(BOLD, 28), fill=TEAL, anchor="la")
-    d.text((48, 792), "CHINA REHEARSES TAIWAN LANDING",
-           font=ImageFont.truetype(BOLD, 44), fill=INK, anchor="la")
-    d.text((48, 840), "Civilian ships linked into floating bridge \u2014 weeks-long drill off Fujian",
-           font=ImageFont.truetype(REG, 26), fill=SUB2, anchor="la")
+    # Sources footer.
+    d.text((STORY_X, 980), SOURCES, font=font(20), fill=FOOT)
 
-    # --- ALSO band ------------------------------------------------------
-    d.rectangle([32, 884, 992, 948], fill=BAND)
-    also_font = fit("ALSO:  MUSK GIFTS $18B SPACEX SHARES TO US KIDS  \u2022  "
-                    "ERDOGAN SIGNS MECCA PACT", 20, 928, bold=True)
-    d.text((512, 916),
-           "ALSO:  MUSK GIFTS $18B SPACEX SHARES TO US KIDS  \u2022  "
-           "ERDOGAN SIGNS MECCA PACT",
-           font=also_font, fill=INK, anchor="mm")
-
-    # --- footer ---------------------------------------------------------
-    d.text((48, 966), "SOURCES: REUTERS \u2022 AL JAZEERA \u2022 AP",
-           font=ImageFont.truetype(REG, 20), fill=MUTED, anchor="la")
-    return img
-
-
-def main():
-    out = sys.argv[1] if len(sys.argv) > 1 else "entry.png"
-    img = build()
-    img.save(out)
-    with open(out, "rb") as fh:
-        digest = hashlib.sha256(fh.read()).hexdigest()
-    print(out, digest)
+    img.save(OUT)
+    return OUT
 
 
 if __name__ == "__main__":
-    main()
+    path = build()
+    print(path, hashlib.sha256(path.read_bytes()).hexdigest())
